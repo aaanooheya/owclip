@@ -30,6 +30,20 @@ const st = {
   mode: localStorage.getItem("owm.mode") || "next",          // 整理のとき: next = 終わったら次へ / loop = 1本を繰り返す
   cat: localStorage.getItem("owm.cat") || "",
 };
+
+// 新着: まだ開いていないクリップ（この端末で）。初めて使ったときより前のものは新着にしない
+const NEW_KEY = "owm.seen", BASE_KEY = "owm.seenBase";
+const seen = new Set(JSON.parse(localStorage.getItem(NEW_KEY) || "[]"));
+if (!localStorage.getItem(BASE_KEY)) localStorage.setItem(BASE_KEY, String(Date.now() / 1000));
+const seenBase = parseFloat(localStorage.getItem(BASE_KEY));
+const madeAt = (id) => { const m = /^(\d{4})(\d{2})(\d{2})-(\d{2})(\d{2})(\d{2})/.exec(id || ""); return m ? new Date(+m[1], m[2] - 1, +m[3], +m[4], +m[5], +m[6]).getTime() / 1000 : 0; };
+const isNew = (c) => !seen.has(c.id) && madeAt(c.id) > seenBase;
+function markSeen(c) {
+  if (!c || !isNew(c)) return;
+  seen.add(c.id);
+  localStorage.setItem(NEW_KEY, JSON.stringify([...seen].slice(-3000)));
+}
+
 const pending = new Map();   // 消すと決めたクリップ → 消すまでのタイマー（5秒は元に戻せる）
 
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -73,7 +87,7 @@ function clipCard(c, list) {
   const el = document.createElement("div");
   el.className = "clip";
   el.innerHTML = `<img loading="lazy" alt="">
-    ${c.fav ? `<i class="star">★</i>` : ""}${c.kept ? `<i class="kept">✓</i>` : ""}${c.light ? "" : `<i class="heavy">高画質・重い</i>`}
+    ${isNew(c) ? `<i class="newb">NEW</i>` : ""}${c.fav ? `<i class="star">★</i>` : ""}${c.kept ? `<i class="kept">✓</i>` : ""}${c.light ? "" : `<i class="heavy">高画質・重い</i>`}
     <div class="cap"><b>${esc(c.label)}</b><span>${Math.round(c.duration)}秒</span></div>
     ${(c.tags || []).length ? `<div class="ctags">${c.tags.map(esc).join("・")}</div>` : ""}`;
   setSrc(el.querySelector("img"), B.thumb(c.id));
@@ -168,11 +182,24 @@ function render() {
     const el = document.createElement("div");
     el.className = "match";
     el.innerHTML = `<div class="mhead"><img loading="lazy" alt="">
-      <div class="minfo"><div class="mtop"><b>${fmtTime(m.started)}</b><span>${esc(m.map || "マップ不明")}</span>${resBadge(m.result)}</div>
+      <div class="minfo"><div class="mtop"><b>${fmtTime(m.started)}</b><span>${esc(m.map || "マップ不明")}</span>${resBadge(m.result)}${list.some(isNew) ? `<i class="newb in">NEW ${list.filter(isNew).length}</i>` : ""}</div>
       <div class="stats">${s ? `キル <b>${s.kill}</b>・アシスト <b>${assistText(m)}</b>・デス <b>${s.death}</b>` : ""}</div>
       <div class="stats">クリップ ${list.length} 本${m.duration ? `・${Math.round(m.duration / 60)}分` : ""}</div></div></div>`;
     setSrc(el.querySelector(".mhead img"), B.thumb(list[0].id));
     const g = grid(list);
+    const todo = list.filter((c) => !c.fav);
+    const rb = document.createElement("button");
+    rb.className = "mreview";
+    rb.textContent = "✂ この試合を整理";
+    rb.onclick = (e) => {
+      e.stopPropagation();
+      const all = localStorage.getItem("owm.rvAll") === "1";
+      const l = todo.filter((c) => all || !c.kept);
+      if (!l.length) return note("この試合は整理済みです（整理タブの「整理済みも出す」で、もう一度見られます）");
+      st.decided = { yes: 0, no: 0 };
+      play(shuffle(l), 0, "review");
+    };
+    g.prepend(rb);
     if (st.open !== m.source) g.classList.add("hidden");
     el.querySelector(".mhead").onclick = () => {
       st.open = st.open === m.source ? null : m.source;
@@ -207,6 +234,7 @@ function show() {
   if (!c) return close();
   if (st.cur !== c) {
     st.cur = c;
+    markSeen(c);
     const v = $("#video");
     v.removeAttribute("src");
     v.loop = st.review && st.mode === "loop";
