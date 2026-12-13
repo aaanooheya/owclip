@@ -21,7 +21,14 @@
 <main id="list"><p class="hint">読み込み中…</p></main>
 
 <div id="player" class="hidden">
-  <video id="video" playsinline controls autoplay disablepictureinpicture></video>
+  <div class="vwrap">
+    <video id="video" playsinline autoplay disablepictureinpicture></video>
+    <button id="bigPlay" aria-label="再生">▶</button>
+    <span id="pMark" class="pmark hidden"></span>
+    <div id="ask" class="ask hidden"></div>
+    <div id="prog" class="prog"><i></i></div>
+  </div>
+  <div id="tagRow" class="tagrow hidden"></div>
   <div class="decide">
     <button id="pNo">✕ いらない</button>
     <button id="pYes">✓ いる</button>
@@ -29,12 +36,13 @@
   <div class="pbar">
     <button id="pPrev" aria-label="前へ">◀</button>
     <div class="ptitle"><b id="pTitle"></b><small id="pSub"></small></div>
+    <button id="pTag" aria-label="カテゴリ">🏷</button>
     <button id="pFav" aria-label="お気に入り">☆</button>
     <button id="pNext" aria-label="次へ">▶</button>
     <button id="pClose" aria-label="閉じる">✕</button>
   </div>
 </div>
-<div id="undo" class="undo hidden"><span>消しました</span><button>元に戻す</button></div>
+<div id="undo" class="undo hidden"><span></span><button>元に戻す</button></div>
 <script src="https://accounts.google.com/gsi/client" async defer></script>
 <script src="config.js"></script>
 <script src="cloud.js"></script>

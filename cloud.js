@@ -1,7 +1,7 @@
 // OWクリップ（ドライブ版）: PC が切れていても、Google ドライブに送ったクリップを同じ画面で見る
 // - Google でログインして、自分のドライブの「OWクリップ」フォルダを読む（他の人には見えない）
 // - 一覧は PC が置いた _data/clips.json、サムネイルは _data/thumbs/<id>.jpg
-// - ★ / いる / いらない は _data/phone_actions.json に書いておき、PC が動いたときに反映する
+// - ★ / いる / いらない候補 / カテゴリ / 消す は _data/phone_actions.json に書いておき、PC が動いたときに反映する
 (() => {
   const CFG = window.OW_CFG || {};
   const SCOPE = "https://www.googleapis.com/auth/drive";
@@ -82,7 +82,9 @@
       const c = clips.get(a.id);
       if (!c) continue;
       if (a.a === "fav" || a.a === "unfav") c.fav = a.a === "fav";
-      else if (a.a === "keep" || a.a === "unkeep") c.kept = a.a === "keep";
+      else if (a.a === "keep" || a.a === "unkeep") { c.kept = a.a === "keep"; if (c.kept) c.rejected = false; }
+      else if (a.a === "rej" || a.a === "unrej") { c.rejected = a.a === "rej"; if (c.rejected) c.kept = false; }
+      else if ((a.a === "tag" || a.a === "untag") && a.v) c.tags = [...(c.tags || []).filter((x) => x !== a.v), ...(a.a === "tag" ? [a.v] : [])];
       else if (a.a === "del") clips.delete(a.id);
     }
     data.clips = [...clips.values()].filter((c) => d.files.has(c.file)).map((c) => ({ ...c, light: true }));
@@ -150,9 +152,9 @@
 
   // ---------- ★ / いる / いらない（ドライブに書いておき、PC が反映する） ----------
   let writing = Promise.resolve();
-  function action(id, a) {
+  function action(id, a, v) {
     d.acts = d.acts.filter((x) => !d.applied.has(x.k));
-    d.acts.push({ k: (crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random()), id, a, t: Date.now() / 1000 });
+    d.acts.push({ k: (crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random()), id, a, t: Date.now() / 1000, ...(v ? { v } : {}) });
     const body = JSON.stringify({ actions: d.acts });
     writing = writing.then(async () => {
       if (d.actFile) {
@@ -195,6 +197,8 @@
     fav: (id, on) => action(id, on ? "fav" : "unfav"),
     keep: (id, on) => action(id, on ? "keep" : "unkeep"),
     del: (id) => action(id, "del"),
+    reject: (id, on) => action(id, on ? "rej" : "unrej"),
+    tag: (id, t, on) => action(id, on ? "tag" : "untag", t),
     start, noReload: true,
   };
 })();

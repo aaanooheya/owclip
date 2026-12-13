@@ -31,6 +31,7 @@ main { padding: 10px 12px 24px; }
 .empty { text-align: center; color: var(--dim); padding: 40px 0; }
 #player { position: fixed; inset: 0; z-index: 20; background: #000; display: flex; flex-direction: column; }
 #player.hidden, .hidden { display: none !important; }
+.vwrap { flex: 1; min-height: 0; position: relative; display: flex; }
 #video { flex: 1; width: 100%; min-height: 0; background: #000; }
 .pbar { display: flex; align-items: center; gap: 6px; padding: 8px 8px calc(env(safe-area-inset-bottom) + 8px); background: #111; }
 .pbar button { background: #23262f; color: #fff; border: 0; border-radius: 10px; min-width: 44px; height: 44px; font-size: 18px; }
@@ -54,3 +55,30 @@ main { padding: 10px 12px 24px; }
 .login { text-align: center; padding: 40px 16px; }
 .login button { width: 100%; height: 52px; border: 0; border-radius: 12px; background: #fff; color: #222; font-size: 16px; font-weight: 700; }
 .note { font-size: 12px; color: var(--dim); text-align: center; margin: 4px 0 0; }
+
+/* 操作パネルの代わり: さわると一時停止 / 再生、下の線で位置 */
+#bigPlay { display: none; position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); width: 72px; height: 72px; border-radius: 50%; border: 0; background: rgba(0,0,0,.55); color: #fff; font-size: 30px; }
+#player.paused:not(.loading) #bigPlay { display: block; }
+.prog { position: absolute; left: 0; right: 0; bottom: 0; height: 18px; display: flex; align-items: flex-end; }
+.prog i { display: block; height: 3px; background: var(--acc); width: 0; }
+.pmark { position: absolute; top: calc(env(safe-area-inset-top) + 10px); left: 10px; padding: 3px 12px; border-radius: 12px; font-weight: 700; font-size: 14px; pointer-events: none; }
+.pmark.keep { background: #2e7d32; color: #fff; } .pmark.rej { background: #c62828; color: #fff; } .pmark.none { background: rgba(0,0,0,.65); color: #ddd; }
+.ask { position: absolute; left: 8px; right: 8px; bottom: 26px; background: rgba(20,22,28,.94); border: 1px solid var(--line); border-radius: 12px; padding: 8px; display: flex; gap: 8px; align-items: center; }
+.ask img { width: 72px; aspect-ratio: 16/9; object-fit: cover; border-radius: 6px; background: #000; }
+.ask .q { flex: 1; min-width: 0; display: flex; flex-direction: column; font-size: 13px; }
+.ask .q small { color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ask button { border: 0; border-radius: 10px; height: 40px; padding: 0 10px; font-weight: 700; font-size: 14px; }
+.ask .no { background: #3a1d1f; color: #ff8a8a; } .ask .yes { background: #173527; color: #7be0ad; } .ask .x { background: #23262f; color: #aaa; }
+.tagrow { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px; background: #111; max-height: 30vh; overflow-y: auto; }
+.tagrow button, .catbar button { border: 1px solid var(--line); background: var(--card); color: var(--dim); border-radius: 99px; padding: 5px 12px; font-size: 13px; }
+.tagrow button.on, .catbar button.on { background: #3949ab; border-color: #3949ab; color: #fff; }
+.pbar #pTag.on { color: #9fa8da; }
+.catbar { display: flex; gap: 6px; overflow-x: auto; padding: 2px 0 6px; }
+.catbar button { flex: none; }
+.clip .ctags { position: absolute; top: 4px; left: 4px; right: 40px; font-size: 10px; color: #c5cae9; text-shadow: 0 0 3px #000; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rv + .rv { margin-top: 12px; }
+.rv.rej { border-color: #5a2a2d; }
+.rv button.danger { background: #3a1d1f; color: #ff8a8a; }
+.rv .modes { display: flex; gap: 6px; margin-top: 10px; }
+.rv .modes button { margin: 0; height: 40px; font-size: 14px; background: var(--card); color: var(--dim); border: 1px solid var(--line); }
+.rv .modes button.on { background: #3949ab; color: #fff; border-color: #3949ab; }
