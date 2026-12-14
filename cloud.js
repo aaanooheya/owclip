@@ -150,6 +150,30 @@
     return p;
   }
 
+  // ---------- ショート動画の素材（PC が _data/short に置いた 曲・ホグ君・フォント・型） ----------
+  // 一度読んだものはスマホに覚えておく（版が同じなら読み直さない）
+  let shortDir = null;
+  async function shortFiles() {
+    if (!shortDir) {
+      const f = (await children(d.meta)).find((x) => x.name === "short" && x.mimeType === FOLDER_MIME);
+      if (!f) throw new Error("ショート動画の素材がドライブにまだありません。PC の OWクリップを一度起動してください");
+      shortDir = new Map((await children(f.id)).map((x) => [x.name, x.id]));
+    }
+    return shortDir;
+  }
+  async function shortAsset(name, ver) {
+    const fid = (await shortFiles()).get(name);
+    if (!fid) { shortDir = null; throw new Error(`ショート動画の素材（${name}）がドライブにありません`); }
+    const key = `https://owclip.cache/short/${name}?v=${ver || ""}`;
+    let cache = null;
+    if (ver && window.caches) {
+      try { cache = await caches.open("owshort"); const hit = await cache.match(key); if (hit) return URL.createObjectURL(await hit.blob()); } catch { cache = null; }
+    }
+    const b = await (await api(`/files/${fid}?alt=media`, {}, true)).blob();
+    if (cache) { try { await cache.put(key, new Response(b)); } catch { /* 覚えられなくても使える */ } }
+    return URL.createObjectURL(b);
+  }
+
   // ---------- ★ / いる / いらない（ドライブに書いておき、PC が反映する） ----------
   let writing = Promise.resolve();
   function action(id, a, v) {
@@ -193,7 +217,7 @@
   }
 
   window.OWBackend = {
-    load, thumb, video, prefetch: (id) => { video(id).catch(() => {}); },
+    load, thumb, video, prefetch: (id) => { video(id).catch(() => {}); }, shortAsset,
     fav: (id, on) => action(id, on ? "fav" : "unfav"),
     keep: (id, on) => action(id, on ? "keep" : "unkeep"),
     del: (id) => action(id, "del"),

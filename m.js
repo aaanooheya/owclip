@@ -17,6 +17,7 @@ const B = window.OWBackend || {
   reject: (id, on) => post(`/api/clips/${enc(id)}/reject`, { on }),
   tag: (id, tag, on) => post(`/api/clips/${enc(id)}/tag`, { tag, on }),
   del: (id) => fetch(`/api/clips/${enc(id)}`, { method: "DELETE", keepalive: true }).then((r) => r.ok),
+  shortAsset: (name) => `/api/short/assets/${enc(name)}`,
 };
 // URL か Promise<URL> を img / video に入れる（ドライブは読み込んでから URL ができる）
 function setSrc(el, src) {
@@ -114,6 +115,7 @@ function render() {
   box.innerHTML = "";
   const clips = [...st.data.clips].filter((c) => !pending.has(c.id)).sort((a, b) => b.at - a.at);
   const normal = clips.filter((c) => !c.rejected);                     // いらない候補は、ふだんの一覧には出さない
+  if (st.tab === "short") { renderShort(box); return; }
   if (st.tab === "review") {
     const all = localStorage.getItem("owm.rvAll") === "1";
     const todo = normal.filter((c) => !c.fav && (all || !c.kept));       // ★は残すと決めたもの。整理には出さない
@@ -240,7 +242,7 @@ function show() {
     v.loop = st.review && st.mode === "loop";
     $("#player").classList.add("loading");
     $("#prog i").style.width = "0";
-    setSrc(v, B.video(c.id)).then(() => { $("#player").classList.remove("loading"); v.play().catch(() => $("#player").classList.add("paused")); },
+    setSrc(v, B.video(c.id)).then(() => { $("#player").classList.remove("loading"); if (st.range) v.currentTime = st.range.a; v.play().catch(() => $("#player").classList.add("paused")); },
       (e) => { $("#player").classList.remove("loading"); $("#pSub").textContent = "再生できません: " + e.message; });
     if (B.prefetch && st.list[st.i + 1]) B.prefetch(st.list[st.i + 1].id);
   }
@@ -301,6 +303,7 @@ function close() {
   st.review = false;
   st.prev = null;
   st.cur = null;
+  st.range = null;
   const v = $("#video");
   v.pause();
   v.removeAttribute("src");
@@ -397,7 +400,10 @@ const vid = $("#video");
 vid.onclick = () => { if (vid.paused) vid.play().catch(() => {}); else vid.pause(); };
 vid.onplay = () => $("#player").classList.remove("paused");
 vid.onpause = () => $("#player").classList.add("paused");
-vid.ontimeupdate = () => { if (vid.duration) $("#prog i").style.width = `${(100 * vid.currentTime / vid.duration).toFixed(1)}%`; };
+vid.ontimeupdate = () => {
+  if (st.range && (vid.currentTime >= st.range.b || vid.currentTime < st.range.a - 0.3)) vid.currentTime = st.range.a;   // ショートの範囲だけを繰り返す
+  if (vid.duration) $("#prog i").style.width = `${(100 * vid.currentTime / vid.duration).toFixed(1)}%`;
+};
 $("#prog").onclick = (e) => {
   const r = e.currentTarget.getBoundingClientRect();
   if (vid.duration) vid.currentTime = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * vid.duration;
@@ -415,6 +421,7 @@ $("#pNext").onclick = () => {
 };
 $("#pClose").onclick = close;
 $("#pTag").onclick = () => $("#tagRow").classList.toggle("hidden");
+$("#pShort").onclick = () => { const c = st.list[st.i]; if (c) shAdd(c); };
 $("#pFav").onclick = async () => {
   const c = st.list[st.i];
   if (!c) return;
@@ -432,3 +439,262 @@ document.querySelectorAll("#tabs button").forEach((b) => b.onclick = () => {
 });
 document.addEventListener("visibilitychange", () => { if (!document.hidden && $("#player").classList.contains("hidden") && !B.noReload) load(); });
 if (B.start) B.start(load); else load();
+
+// ---------- ショート動画（スマホの中で作る。PC が切れていても作れる） ----------
+// いつもの型（黒背景・上に2行の文字・真ん中にクリップ・下にホグ君・ジムノペディ）で縦の動画にする。型の寸法と素材は PC が用意する（short.json など）。
+// 下書きはこのスマホに置く。作るときは、画面に描きながらクリップを順に流して、そのまま録画する（動画の長さくらいかかる）。
+// クリップを読み込んでいる間は、録画と曲を止めておく（待ち時間は動画に入らない）
+const SHK = "owm.short";
+const sh = { d: null, busy: null, out: null, canvas: null };
+function shDraft() {
+  if (!sh.d) {
+    try { sh.d = JSON.parse(localStorage.getItem(SHK) || "null"); } catch { sh.d = null; }
+    if (!sh.d || !Array.isArray(sh.d.items)) sh.d = { title1: "", title2: "フック{n}選", name: "", items: [] };
+  }
+  return sh.d;
+}
+const shSave = () => localStorage.setItem(SHK, JSON.stringify(sh.d));
+const fmtSec = (x) => `${(+x).toFixed(1)}秒`;
+const r1 = (x) => Math.round(x * 10) / 10;
+const shClips = () => new Map(((st.data && st.data.clips) || []).map((c) => [c.id, c]));
+const shItems = () => { const m = shClips(); return shDraft().items.filter((it) => m.has(it.id)); };   // 消したクリップは使わない
+const shLen = (items) => items.reduce((s, it) => s + it.b - it.a + 0.1, 0);
+const shTitle2 = (d, n) => d.title2.replaceAll("{n}", n);
+const shAsset = async (name, ver) => { const u = B.shortAsset(name, ver); return typeof u === "string" ? u : await u; };
+
+// はじめの範囲: 最初のキルの 3 秒前 〜 最後のキルの 1.5 秒後
+function shRange(c) {
+  const dur = c.duration || 0, ts = (c.events || []).map((e) => e.t).filter((t) => typeof t === "number");
+  if (!ts.length) return [0, r1(dur)];
+  return [r1(Math.max(0, Math.min(...ts) - 3)), r1(Math.min(dur, Math.max(...ts) + 1.5))];
+}
+
+function shAdd(c) {
+  const d = shDraft();
+  if (d.items.some((it) => it.id === c.id)) return note("もうショートに入っています");
+  if (d.items.length >= 30) return note("入れられるのは 30 本までです");
+  const [a, b] = shRange(c);
+  d.items.push({ id: c.id, a, b, dur: c.duration });
+  shSave();
+  const items = shItems();
+  note(`🎬 ショートに入れました（${items.length} 本・${Math.round(shLen(items))}秒）`, () => { d.items = d.items.filter((x) => x.id !== c.id); shSave(); });
+}
+
+function shInfo() {
+  const d = shDraft(), items = shItems(), len = shLen(items);
+  const el = $("#shLen");
+  if (el) { el.textContent = `${items.length} 本・${len.toFixed(1)} 秒`; el.classList.toggle("over", len > 60); }
+  const t2 = $("#shT2prev");
+  if (t2) t2.textContent = shTitle2(d, items.length);
+}
+
+function renderShort(box) {
+  if (sh.busy) return shMakingView();
+  const d = shDraft(), byId = shClips(), items = shItems();
+  const o = sh.out;
+  box.innerHTML = `<div class="sh">
+    ${o ? `<div class="shout"><div class="day">できた動画</div><video src="${o.url}" controls playsinline></video>
+      <div class="shoutbar"><b>${esc(o.name)}</b><small>${(o.blob.size / 1e6).toFixed(1)}MB</small></div>
+      <button id="shShare" class="go">📤 スマホに保存・共有</button><a class="sub dl" href="${o.url}" download="${esc(o.name)}">⬇ ファイルとして保存</a>
+      <button id="shOutX" class="sub">閉じる</button></div>` : ""}
+    <label>上の行（黄色）<input id="shT1" value="${esc(d.title1)}" placeholder="例: わざとじゃないのに"></label>
+    <label>下の行（赤）<input id="shT2" value="${esc(d.title2)}" placeholder="例: 敵が壊れるULT {n}選"></label>
+    <div class="hint">{n} は入れた本数になります → <b id="shT2prev"></b></div>
+    <label>ファイル名（空なら日時）<input id="shName" value="${esc(d.name)}" placeholder="例: ult"></label>
+    <div class="shlen">合計 <b id="shLen"></b>（目安 60 秒まで）</div>
+    <div id="shItems"></div>
+    ${items.length ? "" : `<p class="empty">クリップを再生して、下の 🎬 で入れてください</p>`}
+    <button id="shGo" class="go" ${items.length ? "" : "disabled"}>🎬 動画にする</button>
+    <p class="hint">このスマホの中で作ります（PC が切れていても作れます）。作っている間は画面を開いたままにしてください（動画の長さくらいかかります）。</p>
+    ${window.OWBackend ? "" : `<button id="shPc" class="sub" ${items.length ? "" : "disabled"}>🖥 PC の talkcut で高画質に作る</button>`}
+    <button id="shClear" class="sub" ${d.items.length ? "" : "disabled"}>空にする</button>
+  </div>`;
+  const list = $("#shItems");
+  items.forEach((it, i) => {
+    const c = byId.get(it.id), dur = c.duration || it.dur || it.b;
+    const row = document.createElement("div");
+    row.className = "shit";
+    row.innerHTML = `<img alt=""><div class="shmid"><b>${i + 1}. ${esc(c.label || "")}</b><small>${c.at ? fmtDay(c.at) + " " + fmtTime(c.at) : ""}・全 ${fmtSec(dur)}</small>
+      <div class="rng"><span class="rr"><span>始め</span><button data-k="a" data-d="-0.5">−</button><b>${fmtSec(it.a)}</b><button data-k="a" data-d="0.5">＋</button></span>
+      <span class="rr"><span>終わり</span><button data-k="b" data-d="-0.5">−</button><b>${fmtSec(it.b)}</b><button data-k="b" data-d="0.5">＋</button><small>（${fmtSec(it.b - it.a)}）</small></span></div></div>
+      <div class="shbtn"><button class="pv">▶</button><button class="up" ${i ? "" : "disabled"}>↑</button><button class="dn" ${i < items.length - 1 ? "" : "disabled"}>↓</button><button class="rm">✕</button></div>`;
+    setSrc(row.querySelector("img"), B.thumb(it.id));
+    const all = d.items, at = () => all.indexOf(it);
+    const swap = (k) => { const x = at(), y = all.indexOf(items[i + k]); [all[x], all[y]] = [all[y], all[x]]; shSave(); renderShort(box); };
+    row.querySelectorAll(".rng button").forEach((b) => (b.onclick = () => {
+      const k = b.dataset.k, v = r1(it[k] + parseFloat(b.dataset.d));
+      if (k === "a") it.a = Math.max(0, Math.min(v, r1(it.b - 0.5))); else it.b = Math.min(r1(dur), Math.max(v, r1(it.a + 0.5)));
+      shSave(); renderShort(box);
+    }));
+    row.querySelector(".pv").onclick = () => { st.range = { a: it.a, b: it.b }; play([c], 0); };
+    row.querySelector(".up").onclick = () => swap(-1);
+    row.querySelector(".dn").onclick = () => swap(1);
+    row.querySelector(".rm").onclick = () => {
+      const x = at(); all.splice(x, 1); shSave(); renderShort(box);
+      note("ショートから外しました", () => { all.splice(x, 0, it); shSave(); renderShort(box); });
+    };
+    list.appendChild(row);
+  });
+  shInfo();
+  $("#shT1").oninput = (e) => { d.title1 = e.target.value; shSave(); };
+  $("#shT2").oninput = (e) => { d.title2 = e.target.value; shSave(); shInfo(); };
+  $("#shName").oninput = (e) => { d.name = e.target.value; shSave(); };
+  $("#shClear").onclick = () => {
+    if (!confirm("ショートに入れたクリップを全部外しますか？（クリップ自体は消えません）")) return;
+    const was = d.items; d.items = []; shSave(); renderShort(box);
+    note("空にしました", () => { d.items = was; shSave(); renderShort(box); });
+  };
+  $("#shGo").onclick = () => shMake();
+  if ($("#shPc")) $("#shPc").onclick = async () => {
+    const r = await fetch("/api/talkcut", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ids: items.map((it) => it.id), ranges: items.map((it) => [it.a, it.b]), short: { title1: d.title1, title2: d.title2 } }) })
+      .then((r) => r.json().then((j) => ({ ok: r.ok, j }))).catch(() => ({ ok: false, j: { detail: "PC につながりません" } }));
+    note(r.ok ? "PC の talkcut に送りました（つなぎ終わると talkcut のプロジェクト一覧に出ます）" : String(r.j.detail || "送れませんでした"));
+  };
+  if (o) {
+    $("#shShare").onclick = async () => {
+      const f = new File([o.blob], o.name, { type: o.type });
+      if (navigator.canShare && navigator.canShare({ files: [f] })) { try { await navigator.share({ files: [f] }); } catch { /* やめた */ } }
+      else note("この端末では共有できません。「⬇ ファイルとして保存」を使ってください");
+    };
+    $("#shOutX").onclick = () => { URL.revokeObjectURL(o.url); sh.out = null; renderShort(box); };
+  }
+}
+
+// 作っている間の画面（描いている画面をそのまま小さく見せる）
+function shMakingView() {
+  if (st.tab !== "short" || !sh.busy) return;
+  const box = $("#list");
+  if (!box.querySelector(".making")) {
+    box.innerHTML = `<div class="sh making"><p class="hint">動画を作っています。<b>終わるまで画面を開いたまま</b>にしてください。</p>
+      <div id="shStage"></div><div class="shjob"><div class="bar"><i></i></div><span id="shMsg"></span></div>
+      <button id="shStop" class="sub">中止する</button></div>`;
+    $("#shStop").onclick = () => { if (sh.busy) sh.busy.stop = true; };
+  }
+  if (sh.canvas && !sh.canvas.isConnected) $("#shStage").appendChild(sh.canvas);
+  shMakingProg();
+}
+function shMakingProg() {
+  const j = sh.busy;
+  if (!j) return;
+  const i = document.querySelector(".making .bar i"), m = $("#shMsg");
+  if (i) i.style.width = `${Math.round(j.f * 100)}%`;
+  if (m) m.textContent = `${j.msg}（${Math.round(j.f * 100)}%）`;
+}
+
+const shOnce = (el, ev) => new Promise((res, rej) => {
+  const ok = () => { el.removeEventListener("error", ng); res(); }, ng = () => { el.removeEventListener(ev, ok); rej(new Error("動画を読み込めませんでした")); };
+  el.addEventListener(ev, ok, { once: true }); el.addEventListener("error", ng, { once: true });
+});
+const shImg = (u) => new Promise((res, rej) => { const im = new Image(); im.onload = () => res(im); im.onerror = () => rej(new Error("ホグ君の絵を読み込めませんでした")); im.src = u; });
+const shMime = () => ["video/mp4;codecs=avc1.640028,mp4a.40.2", "video/mp4;codecs=avc1,mp4a.40.2", "video/mp4", "video/webm;codecs=vp9,opus", "video/webm;codecs=vp8,opus", "video/webm"]
+  .find((m) => window.MediaRecorder && MediaRecorder.isTypeSupported(m)) || "";
+
+async function shMake() {
+  const d = shDraft(), items = shItems().map((it) => ({ ...it }));
+  if (!items.length || sh.busy) return;
+  const AC = window.AudioContext || window.webkitAudioContext;
+  if (!AC || !window.MediaRecorder || !HTMLCanvasElement.prototype.captureStream) return note("このブラウザでは作れません（新しい Chrome か Safari で開いてください）");
+  const ac = new AC();                                   // ボタンを押したときに作る（音を出す許可のため）
+  const job = (sh.busy = { f: 0, msg: "準備しています", stop: false });
+  if (sh.out) { URL.revokeObjectURL(sh.out.url); sh.out = null; }
+  shMakingView();
+  let wake = null, rec = null;
+  const v = document.createElement("video"), tmp = [];
+  v.muted = true; v.playsInline = true; v.preload = "auto";
+  v.style.cssText = "position:fixed;left:0;top:0;width:2px;height:2px;opacity:0;pointer-events:none";
+  document.body.appendChild(v);
+  try {
+    try { wake = await navigator.wakeLock.request("screen"); } catch { /* 画面を消さない設定ができない端末 */ }
+    const meta = await (await fetch(await shAsset("short.json"))).json();
+    const T = meta.template, V = meta.versions || {}, G = meta.gif;
+    job.msg = "素材を読み込んでいます"; shMakingProg();
+    const [fontUrl, hogUrl, bgmUrl] = await Promise.all(["font.woff2", "hog.png", "bgm.mp3"].map((n) => shAsset(n, V[n])));
+    const font = new FontFace("OWShortFont", `url(${fontUrl})`);
+    await font.load(); document.fonts.add(font);
+    const hog = await shImg(hogUrl);
+    const bgm = await ac.decodeAudioData(await (await fetch(bgmUrl)).arrayBuffer());
+    const W = T.width, H = T.height, total = shLen(items), titles = [d.title1, shTitle2(d, items.length)];
+    const cv = (sh.canvas = document.createElement("canvas"));
+    cv.width = W; cv.height = H;
+    const g = cv.getContext("2d");
+    shMakingView();
+    await ac.suspend();
+    const t0 = ac.currentTime;                             // 出力の時刻 = 曲が進んだ時間（読み込み中は止まっている）
+    const draw = (vid) => {
+      g.fillStyle = "#000"; g.fillRect(0, 0, W, H);
+      if (vid && vid.videoWidth) {                         // 横長の真ん中を正方形に切って置く
+        const vw = vid.videoWidth, vh = vid.videoHeight, s = Math.min(vw, vh);
+        g.drawImage(vid, (vw - s) / 2, (vh - s) / 2, s, s, 0, T.band_y, W, W);
+      }
+      g.textAlign = "center"; g.textBaseline = "top"; g.lineJoin = "round"; g.lineWidth = T.title_border * 2;
+      g.font = `${T.title_size}px OWShortFont`;
+      titles.forEach((tx, k) => {
+        if (!tx) return;
+        g.fillStyle = g.strokeStyle = T.title_colors[k];
+        g.strokeText(tx, W / 2, T.title_y[k], W - 20); g.fillText(tx, W / 2, T.title_y[k], W - 20);
+      });
+      const fr = Math.floor((ac.currentTime - t0) * G.fps) % G.frames;
+      g.drawImage(hog, fr * G.w, 0, G.w, G.h, (W - G.w) / 2, T.gif_cy - G.h / 2, G.w, G.h);
+    };
+    const dest = ac.createMediaStreamDestination();
+    const mime = shMime();
+    rec = new MediaRecorder(new MediaStream([...cv.captureStream(T.fps).getVideoTracks(), ...dest.stream.getAudioTracks()]),
+      { ...(mime ? { mimeType: mime } : {}), videoBitsPerSecond: 12e6, audioBitsPerSecond: 192000 });
+    const chunks = [];
+    rec.ondataavailable = (e) => { if (e.data && e.data.size) chunks.push(e.data); };
+    const stopped = new Promise((r) => (rec.onstop = r));
+    const bg = ac.createGain(), bs = ac.createBufferSource();
+    bs.buffer = bgm; bs.connect(bg); bg.connect(dest);
+    bg.gain.setValueAtTime(T.bgm_volume, t0);
+    bg.gain.setValueAtTime(T.bgm_volume, t0 + Math.max(0, total - T.bgm_fade));
+    bg.gain.linearRampToValueAtTime(0, t0 + total);
+    bs.start(t0);
+    const frames = (until) => new Promise((res) => {     // 止まるまで描き続ける
+      const k = () => { if (job.stop) return res(); draw(until.v); job.f = Math.min(0.99, (ac.currentTime - t0) / total); shMakingProg(); if (until.done()) res(); else setTimeout(k, 16); };   // 画面の更新（rAF）に頼らない: 止まりにくい
+      k();
+    });
+    for (let i = 0; i < items.length; i++) {
+      if (job.stop) break;
+      const it = items[i];
+      job.msg = `${i + 1} / ${items.length} 本目を読み込んでいます`; shMakingProg();
+      const src = B.video(it.id), u = typeof src === "string" ? src : await src;
+      const blob = await (await fetch(u)).blob();
+      const bu = URL.createObjectURL(blob); tmp.push(bu);
+      const ab = await ac.decodeAudioData(await blob.arrayBuffer()).catch(() => null);   // クリップの音
+      v.src = bu; await shOnce(v, "loadeddata");
+      v.currentTime = it.a; await shOnce(v, "seeked");
+      draw(v);
+      if (rec.state === "inactive") rec.start(1000); else rec.resume();
+      await ac.resume();
+      const ts = ac.currentTime, len = it.b - it.a;
+      if (ab) { const s = ac.createBufferSource(); s.buffer = ab; s.connect(dest); s.start(ts, it.a, len); }
+      await v.play().catch(() => {});
+      job.msg = `${i + 1} / ${items.length} 本目を録っています`;
+      await frames({ v, done: () => v.ended || v.currentTime >= it.b - 0.01 || ac.currentTime - ts >= len });
+      v.pause();
+      const tg = ac.currentTime;                           // つなぎ目の黒
+      await frames({ v: null, done: () => ac.currentTime - tg >= T.gap });
+      rec.pause(); await ac.suspend();
+      URL.revokeObjectURL(bu);
+    }
+    rec.stop();
+    await stopped;
+    if (job.stop) throw new Error("中止しました");
+    const type = (rec.mimeType || mime || "video/webm").split(";")[0];
+    const out = new Blob(chunks, { type });
+    const now = new Date(), stamp = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}`;
+    sh.out = { url: URL.createObjectURL(out), blob: out, type, name: `${(d.name || "").trim() || "short-" + stamp}.${type.includes("mp4") ? "mp4" : "webm"}` };
+    note("🎬 できました");
+  } catch (e) {
+    if (rec && rec.state !== "inactive") { try { rec.stop(); } catch { /* なし */ } }
+    note(e.message || "作れませんでした");
+  } finally {
+    sh.busy = null; sh.canvas = null;
+    tmp.forEach((x) => URL.revokeObjectURL(x));
+    v.remove();
+    try { if (wake) await wake.release(); } catch { /* なし */ }
+    try { await ac.close(); } catch { /* なし */ }
+    if (st.tab === "short") renderShort($("#list"));
+  }
+}
