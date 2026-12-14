@@ -129,3 +129,8 @@ main { padding: 10px 12px 24px; }
 .shoutbar small { color: var(--dim); }
 .sh a.sub.dl { display: flex; align-items: center; justify-content: center; text-decoration: none; }
 .making #shStage canvas { width: 46%; display: block; margin: 10px auto; border-radius: 8px; background: #000; }
+
+.clip .usedb { position: absolute; left: 4px; top: 4px; z-index: 1; font-style: normal; background: rgba(21,101,192,.92); color: #fff; font-size: 10px; font-weight: 700; padding: 1px 6px; border-radius: 6px; }
+.clip.used img { opacity: .55; }
+.shused { margin-top: 14px; padding: 10px; border: 1px solid #1565c0; background: #16263a; border-radius: 10px; font-size: 13px; }
+.shused button { margin-top: 8px; width: 100%; }

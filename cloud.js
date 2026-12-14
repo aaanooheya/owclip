@@ -85,6 +85,7 @@
       else if (a.a === "keep" || a.a === "unkeep") { c.kept = a.a === "keep"; if (c.kept) c.rejected = false; }
       else if (a.a === "rej" || a.a === "unrej") { c.rejected = a.a === "rej"; if (c.rejected) c.kept = false; }
       else if ((a.a === "tag" || a.a === "untag") && a.v) c.tags = [...(c.tags || []).filter((x) => x !== a.v), ...(a.a === "tag" ? [a.v] : [])];
+      else if (a.a === "used" || a.a === "unused") c.used = a.a === "used";
       else if (a.a === "del") clips.delete(a.id);
     }
     data.clips = [...clips.values()].filter((c) => d.files.has(c.file)).map((c) => ({ ...c, light: true }));
@@ -223,6 +224,7 @@
     del: (id) => action(id, "del"),
     reject: (id, on) => action(id, on ? "rej" : "unrej"),
     tag: (id, t, on) => action(id, on ? "tag" : "untag", t),
+    used: async (ids, on) => { for (const id of ids) if (!(await action(id, on ? "used" : "unused"))) return false; return true; },
     start, noReload: true,
   };
 })();

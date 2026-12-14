@@ -18,6 +18,7 @@ const B = window.OWBackend || {
   tag: (id, tag, on) => post(`/api/clips/${enc(id)}/tag`, { tag, on }),
   del: (id) => fetch(`/api/clips/${enc(id)}`, { method: "DELETE", keepalive: true }).then((r) => r.ok),
   shortAsset: (name) => `/api/short/assets/${enc(name)}`,
+  used: (ids, on) => post("/api/used", { ids, on }),
 };
 // URL か Promise<URL> を img / video に入れる（ドライブは読み込んでから URL ができる）
 function setSrc(el, src) {
@@ -86,9 +87,9 @@ async function load() {
 
 function clipCard(c, list) {
   const el = document.createElement("div");
-  el.className = "clip";
+  el.className = "clip" + (c.used ? " used" : "");
   el.innerHTML = `<img loading="lazy" alt="">
-    ${isNew(c) ? `<i class="newb">NEW</i>` : ""}${c.fav ? `<i class="star">★</i>` : ""}${c.kept ? `<i class="kept">✓</i>` : ""}${c.light ? "" : `<i class="heavy">高画質・重い</i>`}
+    ${c.used ? `<i class="usedb">使用済み</i>` : ""}${isNew(c) ? `<i class="newb">NEW</i>` : ""}${c.fav ? `<i class="star">★</i>` : ""}${c.kept ? `<i class="kept">✓</i>` : ""}${c.light ? "" : `<i class="heavy">高画質・重い</i>`}
     <div class="cap"><b>${esc(c.label)}</b><span>${Math.round(c.duration)}秒</span></div>
     ${(c.tags || []).length ? `<div class="ctags">${c.tags.map(esc).join("・")}</div>` : ""}`;
   setSrc(el.querySelector("img"), B.thumb(c.id));
@@ -490,7 +491,7 @@ function shInfo() {
 
 function renderShort(box) {
   if (sh.busy) return shMakingView();
-  const d = shDraft(), byId = shClips(), items = shItems();
+  const d = shDraft(), byId = shClips(), items = shItems(), usedN = (st.data ? st.data.clips : []).filter((c) => c.used).length;
   const o = sh.out;
   box.innerHTML = `<div class="sh">
     ${o ? `<div class="shout"><div class="day">できた動画</div><video src="${o.url}" controls playsinline></video>
@@ -508,6 +509,7 @@ function renderShort(box) {
     <p class="hint">このスマホの中で作ります（PC が切れていても作れます）。作っている間は画面を開いたままにしてください（動画の長さくらいかかります）。</p>
     ${window.OWBackend ? "" : `<button id="shPc" class="sub" ${items.length ? "" : "disabled"}>🖥 PC の talkcut で高画質に作る</button>`}
     <button id="shClear" class="sub" ${d.items.length ? "" : "disabled"}>空にする</button>
+    ${usedN ? `<div class="shused">使用済み（動画に使ったクリップ） ${usedN} 本 <button id="shUsedDel" class="sub danger">🗑 使用済みを消す</button></div>` : ""}
   </div>`;
   const list = $("#shItems");
   items.forEach((it, i) => {
@@ -545,6 +547,13 @@ function renderShort(box) {
     note("空にしました", () => { d.items = was; shSave(); renderShort(box); });
   };
   $("#shGo").onclick = () => shMake();
+  if ($("#shUsedDel")) $("#shUsedDel").onclick = async () => {
+    const ids = st.data.clips.filter((c) => c.used).map((c) => c.id);
+    if (!ids.length || !confirm(`使用済みの ${ids.length} 本を消しますか？（PC のごみ箱へ入ります${window.OWBackend ? "。PC が動いたときに消えます" : ""}）`)) return;
+    for (const id of ids) await realDelete(id);
+    d.items = d.items.filter((it) => !ids.includes(it.id)); shSave();
+    note(`使用済みの ${ids.length} 本を消しました`); renderShort(box);
+  };
   if ($("#shPc")) $("#shPc").onclick = async () => {
     const r = await fetch("/api/talkcut", { method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ ids: items.map((it) => it.id), ranges: items.map((it) => [it.a, it.b]), short: { title1: d.title1, title2: d.title2 } }) })
@@ -685,7 +694,9 @@ async function shMake() {
     const out = new Blob(chunks, { type });
     const now = new Date(), stamp = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}`;
     sh.out = { url: URL.createObjectURL(out), blob: out, type, name: `${(d.name || "").trim() || "short-" + stamp}.${type.includes("mp4") ? "mp4" : "webm"}` };
-    note("🎬 できました");
+    note("🎬 できました（使ったクリップは「使用済み」にしました）");
+    const ids = items.map((it) => it.id);                 // 使ったクリップに印（「使用済みを消す」でまとめて消せる）
+    if (B.used && (await B.used(ids, true).catch(() => false))) for (const c of st.data.clips) if (ids.includes(c.id)) c.used = true;
   } catch (e) {
     if (rec && rec.state !== "inactive") { try { rec.stop(); } catch { /* なし */ } }
     note(e.message || "作れませんでした");
