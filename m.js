@@ -28,7 +28,7 @@ function setSrc(el, src) {
 }
 const st = {
   tab: localStorage.getItem("owm.tab") || "match", data: null, open: null, list: [], i: 0, cur: null,
-  review: false, recheck: false, prev: null, decided: { yes: 0, no: 0 },
+  review: false, recheck: false, slide: false, prev: null, decided: { yes: 0, no: 0 },
   mode: localStorage.getItem("owm.mode") || "next",          // 整理のとき: next = 終わったら次へ / loop = 1本を繰り返す
   cat: localStorage.getItem("owm.cat") || "",
 };
@@ -109,6 +109,15 @@ function shuffle(list) {
   return list;
 }
 
+// いま出ているクリップを、続けて流す
+function slideButton(list, all = list, cat = "") {
+  const b = document.createElement("button");
+  b.className = "slidebtn";
+  b.textContent = `▶ スライドショー（${list.length}本）`;
+  b.onclick = () => slideStart(all, cat);
+  return b;
+}
+
 function render() {
   if (!st.data) return;
   document.querySelectorAll("#tabs button").forEach((b) => b.classList.toggle("on", b.dataset.tab === st.tab));
@@ -144,6 +153,7 @@ function render() {
   }
   if (st.tab !== "match") {
     let list = st.tab === "fav" ? normal.filter((c) => c.fav) : normal;
+    const whole = list;
     if (cats().length) {
       const used = cats().filter((t) => list.some((c) => (c.tags || []).includes(t)));
       if (st.cat && !used.includes(st.cat)) used.unshift(st.cat);
@@ -157,6 +167,7 @@ function render() {
       if (st.cat) list = list.filter((c) => (c.tags || []).includes(st.cat));
     }
     if (!list.length) { box.insertAdjacentHTML("beforeend", `<p class="empty">${st.cat ? "このカテゴリのクリップはありません" : st.tab === "fav" ? "★を付けたクリップはまだありません" : "クリップはまだありません"}</p>`); return; }
+    box.appendChild(slideButton(list, whole, st.cat));
     let day = "";
     let chunk = [];
     const flush = () => { if (chunk.length) { box.appendChild(grid(chunk.slice())); chunk = []; } };
@@ -176,6 +187,7 @@ function render() {
   }
   const ms = st.data.matches.filter((m) => by.has(m.source));
   if (!ms.length) { box.innerHTML = `<p class="empty">クリップはまだありません</p>`; return; }
+  box.appendChild(slideButton(normal));
   let day = "";
   for (const m of ms) {
     const list = by.get(m.source).sort((a, b) => a.at - b.at);
@@ -215,9 +227,10 @@ function render() {
 }
 
 // ---------- 再生 ----------
-// kind: "" = ふつうに見る / "review" = 見ながら整理 / "recheck" = いらない候補の見直し
+// kind: "" = ふつうに見る / "review" = 見ながら整理 / "recheck" = いらない候補の見直し / "slide" = スライドショー
 function play(list, i, kind = "") {
-  st.review = !!kind;
+  st.slide = kind === "slide";
+  st.review = !!kind && !st.slide;
   st.recheck = kind === "recheck";
   st.prev = null;
   st.list = list;
@@ -243,8 +256,8 @@ function show() {
     v.loop = st.review && st.mode === "loop";
     $("#player").classList.add("loading");
     $("#prog i").style.width = "0";
-    setSrc(v, B.video(c.id)).then(() => { $("#player").classList.remove("loading"); if (st.range) v.currentTime = st.range.a; v.play().catch(() => $("#player").classList.add("paused")); },
-      (e) => { $("#player").classList.remove("loading"); $("#pSub").textContent = "再生できません: " + e.message; });
+    setSrc(v, st.slide ? slideSrc(c) : B.video(c.id)).then(() => { if (st.cur !== c) return; $("#player").classList.remove("loading"); if (st.range) v.currentTime = st.range.a; v.play().catch(() => $("#player").classList.add("paused")); },
+      (e) => { if (st.cur !== c) return; if (st.slide) return slideBad(); $("#player").classList.remove("loading"); $("#pSub").textContent = "再生できません: " + e.message; });
     if (B.prefetch && st.list[st.i + 1]) B.prefetch(st.list[st.i + 1].id);
   }
   ui();
@@ -253,15 +266,17 @@ function show() {
 function ui() {
   const c = st.list[st.i];
   if (!c) return;
-  $("#pTitle").textContent = `${c.label}（${st.i + 1}/${st.list.length}）`;
+  $("#pTitle").textContent = st.slide ? `${st.i + 1}/${st.list.length} ${c.label}` : `${c.label}（${st.i + 1}/${st.list.length}）`;
   $("#pSub").textContent = `${fmtDay(c.at)} ${fmtTime(c.at)}${c.map ? "・" + c.map : ""}${c.result ? "・" + resText(c.result) : ""}${(c.tags || []).length ? "・🏷 " + c.tags.join("・") : ""}`;
   document.querySelector(".decide").classList.toggle("hidden", !st.review);   // いる / いらない は整理のときだけ（ふだん見ているときに押しまちがえないように）
   $("#pNo").textContent = st.recheck ? "🗑 消す" : "✕ いらない";
   $("#pFav").textContent = c.fav ? "★" : "☆";
   $("#pFav").classList.toggle("on", !!c.fav);
   $("#pTag").classList.toggle("on", (c.tags || []).length > 0);
-  $("#pPrev").disabled = st.i === 0;
-  $("#pNext").disabled = st.i >= st.list.length - 1;
+  $("#pPrev").disabled = !st.slide && st.i === 0;
+  $("#pNext").disabled = !st.slide && st.i >= st.list.length - 1;
+  $("#slTop").classList.toggle("hidden", !st.slide);
+  $("#pOrder").textContent = sl.random ? "🔀 ランダム" : "🔢 順番";
   const showMark = st.recheck || (st.review && localStorage.getItem("owm.rvAll") === "1");
   const m = $("#pMark"), k = stateOf(c);
   m.className = "pmark " + k + (showMark ? "" : " hidden");
@@ -302,6 +317,8 @@ function close() {
     setTimeout(() => alert(`整理しました: いる ${yes} 本・${st.recheck ? "消す" : "いらない候補"} ${no} 本`), 50);
   }
   st.review = false;
+  st.slide = false;
+  slideDrop();
   st.prev = null;
   st.cur = null;
   st.range = null;
@@ -315,6 +332,7 @@ function close() {
 }
 
 $("#video").onended = () => {
+  if (st.slide) return slideMove(1);
   if (st.review && st.mode === "loop") return;
   if (st.i < st.list.length - 1) {
     const c = st.list[st.i];
@@ -322,6 +340,115 @@ $("#video").onended = () => {
     st.i++;
     show();
   }
+};
+
+// ---------- スライドショー: 一覧に出ているクリップを続けて流す（順番 / ランダム。最後まで流したら最初から） ----------
+// 動画の枠は1つのまま使う（iPhone は、さわって再生した枠でないと音つきで続けて流せない）。代わりに、次の1本を先に読んでおく
+const sl = { all: [], cat: "", random: localStorage.getItem("owm.slRandom") === "1", errs: 0, id: null, url: null, ctl: null, used: null, h: null };
+
+const NOTAG = "__notag__";
+const slideHas = (c, t) => !t || (t === NOTAG ? !(c.tags || []).length : (c.tags || []).includes(t));
+const slidePick = () => sl.all.filter((c) => slideHas(c, sl.cat));
+
+function slideStart(all, cat = "") {
+  sl.all = all.slice();
+  sl.cat = cat;
+  sl.errs = 0;
+  slideCats();
+  const list = slidePick();
+  play(sl.random ? shuffle(list) : list, 0, "slide");
+}
+
+// カテゴリの選択肢。1本もないカテゴリは出さない
+function slideCats() {
+  const n = (t) => sl.all.filter((c) => slideHas(c, t)).length;
+  const opt = (v, name) => (n(v) || v === sl.cat ? `<option value="${esc(v)}" ${v === sl.cat ? "selected" : ""}>${esc(name)}（${n(v)}本）</option>` : "");
+  $("#pCat").innerHTML = opt("", "🏷 すべて") + cats().map((t) => opt(t, t)).join("") + opt(NOTAG, "カテゴリなし");
+  $("#pCat").classList.toggle("on", !!sl.cat);
+}
+
+$("#pCat").onchange = (e) => {
+  if (!st.slide) return;
+  const was = sl.cat, c = st.list[st.i];
+  sl.cat = e.target.value;
+  const list = slidePick();
+  if (!list.length) { sl.cat = was; slideCats(); return note("このカテゴリのクリップはありません"); }
+  slideCats();
+  sl.errs = 0;
+  const keep = list.includes(c);                       // いま流しているものが当てはまるなら、流したまま続ける
+  st.list = !sl.random ? list : keep ? [c, ...shuffle(list.filter((x) => x !== c))] : shuffle(list);
+  st.i = keep ? st.list.indexOf(c) : 0;
+  if (keep) { ui(); slidePreload(); } else show();
+};
+
+function slideMove(d) {
+  const last = st.list[st.i], n = st.list.length;
+  st.i += d;
+  if (st.i < 0) st.i = n - 1;
+  else if (st.i >= n) {                                // ひと回りした。ランダムなら混ぜ直す（同じものは続けて流さない）
+    st.i = 0;
+    if (sl.random) {
+      shuffle(st.list);
+      if (n > 1 && st.list[0] === last) st.list.push(st.list.shift());
+    }
+  }
+  st.cur = null;                                       // 1本だけのときも、もう一度流す
+  show();
+}
+
+// 順番 ⇔ ランダム。いま流しているものは、流したまま続ける
+$("#pOrder").onclick = () => {
+  const c = st.list[st.i];
+  if (!st.slide || !c) return;
+  sl.random = !sl.random;
+  localStorage.setItem("owm.slRandom", sl.random ? "1" : "");
+  const list = slidePick().filter((x) => x !== c);
+  st.list = sl.random ? [c, ...shuffle(list)] : sl.all.filter((x) => x === c || list.includes(x));
+  st.i = st.list.indexOf(c);
+  ui();
+  slidePreload();
+};
+
+function slideDrop() {                                 // 先に読んだ分を捨てる
+  clearTimeout(sl.h);
+  if (sl.ctl) sl.ctl.abort();
+  for (const u of [sl.url, sl.used]) if (u) URL.revokeObjectURL(u);
+  sl.id = sl.url = sl.ctl = sl.used = null;
+}
+
+function slideSrc(c) {
+  const u = sl.id === c.id ? sl.url : null;
+  if (u) sl.url = null;
+  slideDrop();
+  sl.used = u;
+  return u || B.video(c.id);                           // 読み終わっていなければ、ふつうに流しながら読む
+}
+
+function slidePreload() {
+  if (!st.slide) return;
+  const c = st.list[st.i + 1] || (sl.random ? null : st.list[0]);
+  if (!c || c === st.cur) return;
+  if (B.prefetch) return B.prefetch(c.id);
+  if (!c.light || sl.id === c.id) return;              // 軽い版がまだ無いもの（1本 300MB ほど）は、先に読まない
+  if (sl.ctl) sl.ctl.abort();
+  if (sl.url) URL.revokeObjectURL(sl.url);
+  sl.url = null;
+  sl.id = c.id;
+  sl.ctl = new AbortController();
+  fetch(B.video(c.id), { signal: sl.ctl.signal }).then((r) => (r.ok ? r.blob() : Promise.reject(new Error(r.status))))
+    .then((b) => { if (sl.id === c.id) sl.url = URL.createObjectURL(b); }).catch(() => { if (sl.id === c.id) sl.id = null; });
+}
+
+// 消えた・読めないクリップは飛ばす。続けて読めなければ止める
+function slideBad() {
+  if (++sl.errs >= Math.min(5, st.list.length)) { close(); note("クリップを再生できませんでした"); } else slideMove(1);
+}
+$("#video").onerror = () => { if (st.slide && $("#video").getAttribute("src")) slideBad(); };
+$("#video").onplaying = () => {
+  if (!st.slide) return;
+  sl.errs = 0;
+  clearTimeout(sl.h);
+  sl.h = setTimeout(slidePreload, 1500);               // いまの1本が流れ始めてから読む
 };
 
 function next() {
@@ -383,7 +510,7 @@ async function decideNo(c, advance = true) {
     c._decided = false;
     st.list.splice(at, 0, c);
     st.i = at;
-    st.review = true; st.recheck = true;
+    st.review = true; st.recheck = true; st.slide = false;
     $("#player").classList.remove("hidden");
     st.cur = null;
     show();
@@ -412,8 +539,9 @@ $("#prog").onclick = (e) => {
 $("#bigPlay").onclick = () => vid.play().catch(() => {});
 
 window.addEventListener("pagehide", () => { for (const id of [...pending.keys()]) { clearTimeout(pending.get(id)); realDelete(id); } });
-$("#pPrev").onclick = () => { if (st.i > 0) { st.i--; show(); } };
+$("#pPrev").onclick = () => { if (st.slide) return slideMove(-1); if (st.i > 0) { st.i--; show(); } };
 $("#pNext").onclick = () => {
+  if (st.slide) return slideMove(1);
   if (st.i < st.list.length - 1) {
     const c = st.list[st.i];
     if (st.review && !c._decided) st.prev = c;
@@ -507,7 +635,7 @@ function renderShort(box) {
     ${items.length ? "" : `<p class="empty">クリップを再生して、下の 🎬 で入れてください</p>`}
     <button id="shGo" class="go" ${items.length ? "" : "disabled"}>🎬 動画にする</button>
     <p class="hint">このスマホの中で作ります（PC が切れていても作れます）。作っている間は画面を開いたままにしてください（動画の長さくらいかかります）。</p>
-    ${window.OWBackend ? "" : `<button id="shPc" class="sub" ${items.length ? "" : "disabled"}>🖥 PC の talkcut で高画質に作る</button>`}
+    ${window.OWBackend ? "" : `<button id="shPc" class="sub" ${items.length ? "" : "disabled"}>🖥 PC の AviUtl2 で高画質に作る</button>`}
     <button id="shClear" class="sub" ${d.items.length ? "" : "disabled"}>空にする</button>
     ${usedN ? `<div class="shused">使用済み（動画に使ったクリップ） ${usedN} 本 <button id="shUsedDel" class="sub danger">🗑 使用済みを消す</button></div>` : ""}
   </div>`;
@@ -558,7 +686,7 @@ function renderShort(box) {
     const r = await fetch("/api/talkcut", { method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ ids: items.map((it) => it.id), ranges: items.map((it) => [it.a, it.b]), short: { title1: d.title1, title2: d.title2 } }) })
       .then((r) => r.json().then((j) => ({ ok: r.ok, j }))).catch(() => ({ ok: false, j: { detail: "PC につながりません" } }));
-    note(r.ok ? "PC の talkcut に送りました（つなぎ終わると talkcut のプロジェクト一覧に出ます）" : String(r.j.detail || "送れませんでした"));
+    note(r.ok ? "PC に送りました（PC の OWクリップの「書き出し待ち」から AviUtl2 で開けます）" : String(r.j.detail || "送れませんでした"));
   };
   if (o) {
     $("#shShare").onclick = async () => {
